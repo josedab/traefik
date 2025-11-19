@@ -38,7 +38,8 @@ type RouterFactory struct {
 
 	cancelPrevState func()
 
-	parser httpmuxer.SyntaxParser
+	parser       httpmuxer.SyntaxParser
+	useRadixTree bool
 }
 
 // NewRouterFactory creates a new RouterFactory.
@@ -76,6 +77,11 @@ func NewRouterFactory(staticConfiguration static.Configuration, managerFactory *
 		return nil, fmt.Errorf("creating parser: %w", err)
 	}
 
+	useRadixTree := false
+	if staticConfiguration.Experimental != nil {
+		useRadixTree = staticConfiguration.Experimental.RadixTreeRouting
+	}
+
 	return &RouterFactory{
 		entryPointsTCP:   entryPointsTCP,
 		entryPointsUDP:   entryPointsUDP,
@@ -86,6 +92,7 @@ func NewRouterFactory(staticConfiguration static.Configuration, managerFactory *
 		dialerManager:    dialerManager,
 		allowACMEByPass:  allowACMEByPass,
 		parser:           parser,
+		useRadixTree:     useRadixTree,
 	}, nil
 }
 
@@ -103,7 +110,12 @@ func (f *RouterFactory) CreateRouters(rtConf *runtime.Configuration) (map[string
 
 	middlewaresBuilder := middleware.NewBuilder(rtConf.Middlewares, serviceManager, f.pluginBuilder)
 
-	routerManager := router.NewManager(rtConf, serviceManager, middlewaresBuilder, f.observabilityMgr, f.tlsManager, f.parser)
+	var routerManager *router.Manager
+	if f.useRadixTree {
+		routerManager = router.NewManagerWithRadixTree(rtConf, serviceManager, middlewaresBuilder, f.observabilityMgr, f.tlsManager, f.parser)
+	} else {
+		routerManager = router.NewManager(rtConf, serviceManager, middlewaresBuilder, f.observabilityMgr, f.tlsManager, f.parser)
+	}
 
 	routerManager.ParseRouterTree()
 

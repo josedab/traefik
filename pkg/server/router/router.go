@@ -46,6 +46,7 @@ type Manager struct {
 	conf               *runtime.Configuration
 	tlsManager         *tls.Manager
 	parser             httpmuxer.SyntaxParser
+	useRadixTree       bool
 }
 
 // NewManager creates a new Manager.
@@ -58,6 +59,21 @@ func NewManager(conf *runtime.Configuration, serviceManager serviceManager, midd
 		conf:               conf,
 		tlsManager:         tlsManager,
 		parser:             parser,
+		useRadixTree:       false,
+	}
+}
+
+// NewManagerWithRadixTree creates a new Manager with radix tree routing enabled.
+func NewManagerWithRadixTree(conf *runtime.Configuration, serviceManager serviceManager, middlewaresBuilder middlewareBuilder, observabilityMgr *middleware.ObservabilityMgr, tlsManager *tls.Manager, parser httpmuxer.SyntaxParser) *Manager {
+	return &Manager{
+		routerHandlers:     make(map[string]http.Handler),
+		serviceManager:     serviceManager,
+		observabilityMgr:   observabilityMgr,
+		middlewaresBuilder: middlewaresBuilder,
+		conf:               conf,
+		tlsManager:         tlsManager,
+		parser:             parser,
+		useRadixTree:       true,
 	}
 }
 
@@ -127,7 +143,12 @@ func (m *Manager) BuildHandlers(rootCtx context.Context, entryPoints []string, t
 }
 
 func (m *Manager) buildEntryPointHandler(ctx context.Context, entryPointName string, configs map[string]*runtime.RouterInfo, config dynamic.RouterObservabilityConfig) (http.Handler, error) {
-	muxer := httpmuxer.NewMuxer(m.parser)
+	var muxer *httpmuxer.Muxer
+	if m.useRadixTree {
+		muxer = httpmuxer.NewMuxerWithRadixTree(m.parser)
+	} else {
+		muxer = httpmuxer.NewMuxer(m.parser)
+	}
 
 	defaultHandler, err := m.observabilityMgr.BuildEPChain(ctx, entryPointName, false, config).Then(http.NotFoundHandler())
 	if err != nil {
@@ -442,7 +463,12 @@ func (m *Manager) handleCycle(victimRouter string, path []string) {
 
 // buildChildRoutersMuxer creates a muxer for child routers.
 func (m *Manager) buildChildRoutersMuxer(ctx context.Context, childRefs []string) (http.Handler, error) {
-	childMuxer := httpmuxer.NewMuxer(m.parser)
+	var childMuxer *httpmuxer.Muxer
+	if m.useRadixTree {
+		childMuxer = httpmuxer.NewMuxerWithRadixTree(m.parser)
+	} else {
+		childMuxer = httpmuxer.NewMuxer(m.parser)
+	}
 
 	// Set a default handler for the child muxer (404 Not Found).
 	childMuxer.SetDefaultHandler(http.NotFoundHandler())

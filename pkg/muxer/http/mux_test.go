@@ -597,3 +597,472 @@ func TestRoutingPath(t *testing.T) {
 		})
 	}
 }
+
+func TestMuxerWithRadixTree(t *testing.T) {
+	testCases := []struct {
+		desc     string
+		rule     string
+		expected map[string]int
+	}{
+		{
+			desc: "PathPrefix with radix tree",
+			rule: "PathPrefix(`/api`)",
+			expected: map[string]int{
+				"https://example.com/api":       http.StatusOK,
+				"https://example.com/api/users": http.StatusOK,
+				"https://example.com/other":     http.StatusNotFound,
+			},
+		},
+		{
+			desc: "Path exact match with radix tree",
+			rule: "Path(`/api/users`)",
+			expected: map[string]int{
+				"https://example.com/api/users":      http.StatusOK,
+				"https://example.com/api/users/123":  http.StatusNotFound,
+				"https://example.com/api":            http.StatusNotFound,
+			},
+		},
+		{
+			desc: "Host and PathPrefix with radix tree",
+			rule: "Host(`example.com`) && PathPrefix(`/api`)",
+			expected: map[string]int{
+				"https://example.com/api":       http.StatusOK,
+				"https://example.com/api/users": http.StatusOK,
+				"https://example.org/api":       http.StatusNotFound,
+			},
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			t.Parallel()
+
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+			parser, err := NewSyntaxParser()
+			require.NoError(t, err)
+
+			muxer := NewMuxerWithRadixTree(parser)
+
+			err = muxer.AddRoute(test.rule, "", 0, handler)
+			require.NoError(t, err)
+
+			// RequestDecorator is necessary for the host rule
+			reqHost := requestdecorator.New(nil)
+
+			for testURL, expectedStatus := range test.expected {
+				req := testhelpers.MustNewRequest(http.MethodGet, testURL, nil)
+				w := httptest.NewRecorder()
+
+				reqHost.ServeHTTP(w, req, muxer.ServeHTTP)
+				assert.Equal(t, expectedStatus, w.Code, "unexpected status for %q", testURL)
+			}
+		})
+	}
+}
+
+func TestMuxerWithRadixTree_FallbackToComplex(t *testing.T) {
+	testCases := []struct {
+		desc     string
+		rule     string
+		expected map[string]int
+	}{
+		{
+			desc: "Regex falls back to linear",
+			rule: "PathRegexp(`^/api/v[0-9]+`)",
+			expected: map[string]int{
+				"https://example.com/api/v1":    http.StatusOK,
+				"https://example.com/api/v2":    http.StatusOK,
+				"https://example.com/api/other": http.StatusNotFound,
+			},
+		},
+		{
+			desc: "OR condition falls back to linear",
+			rule: "Path(`/api`) || Path(`/health`)",
+			expected: map[string]int{
+				"https://example.com/api":    http.StatusOK,
+				"https://example.com/health": http.StatusOK,
+				"https://example.com/other":  http.StatusNotFound,
+			},
+		},
+		{
+			desc: "Header matcher falls back to linear",
+			rule: "PathPrefix(`/api`) && Header(`X-Custom`, `value`)",
+			expected: map[string]int{
+				"https://example.com/api":   http.StatusNotFound, // No header
+				"https://example.com/other": http.StatusNotFound,
+			},
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			t.Parallel()
+
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+			parser, err := NewSyntaxParser()
+			require.NoError(t, err)
+
+			muxer := NewMuxerWithRadixTree(parser)
+
+			err = muxer.AddRoute(test.rule, "", 0, handler)
+			require.NoError(t, err)
+
+			// RequestDecorator is necessary for the host rule
+			reqHost := requestdecorator.New(nil)
+
+			for testURL, expectedStatus := range test.expected {
+				req := testhelpers.MustNewRequest(http.MethodGet, testURL, nil)
+				w := httptest.NewRecorder()
+
+				reqHost.ServeHTTP(w, req, muxer.ServeHTTP)
+				assert.Equal(t, expectedStatus, w.Code, "unexpected status for %q", testURL)
+			}
+		})
+	}
+}
+
+func TestMuxerWithRadixTree_Priority(t *testing.T) {
+	parser, err := NewSyntaxParser()
+	require.NoError(t, err)
+
+	muxer := NewMuxerWithRadixTree(parser)
+
+	// Add routes with different priorities
+	handler1 := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("prefix"))
+	})
+	handler2 := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("exact"))
+	})
+
+	err = muxer.AddRoute("PathPrefix(`/api`)", "", 10, handler1)
+	require.NoError(t, err)
+
+	err = muxer.AddRoute("Path(`/api/users`)", "", 20, handler2)
+	require.NoError(t, err)
+
+	// RequestDecorator is necessary for the host rule
+	reqHost := requestdecorator.New(nil)
+
+	// Test that higher priority exact match wins
+	req := testhelpers.MustNewRequest(http.MethodGet, "https://example.com/api/users", nil)
+	w := httptest.NewRecorder()
+	reqHost.ServeHTTP(w, req, muxer.ServeHTTP)
+	assert.Equal(t, "exact", w.Body.String())
+
+	// Test that prefix match works for other paths
+	req = testhelpers.MustNewRequest(http.MethodGet, "https://example.com/api/products", nil)
+	w = httptest.NewRecorder()
+	reqHost.ServeHTTP(w, req, muxer.ServeHTTP)
+	assert.Equal(t, "prefix", w.Body.String())
+}
+
+func TestClassifyRule(t *testing.T) {
+	testCases := []struct {
+		desc            string
+		rule            string
+		canUseRadixTree bool
+		host            string
+		path            string
+		isPrefix        bool
+	}{
+		{
+			desc:            "Simple path",
+			rule:            "Path(`/api/users`)",
+			canUseRadixTree: true,
+			host:            "",
+			path:            "/api/users",
+			isPrefix:        false,
+		},
+		{
+			desc:            "Simple path prefix",
+			rule:            "PathPrefix(`/api`)",
+			canUseRadixTree: true,
+			host:            "",
+			path:            "/api",
+			isPrefix:        true,
+		},
+		{
+			desc:            "Host only",
+			rule:            "Host(`example.com`)",
+			canUseRadixTree: true,
+			host:            "example.com",
+			path:            "/",
+			isPrefix:        true,
+		},
+		{
+			desc:            "Host and path",
+			rule:            "Host(`example.com`) && Path(`/api`)",
+			canUseRadixTree: true,
+			host:            "example.com",
+			path:            "/api",
+			isPrefix:        false,
+		},
+		{
+			desc:            "Host and path prefix",
+			rule:            "Host(`example.com`) && PathPrefix(`/api`)",
+			canUseRadixTree: true,
+			host:            "example.com",
+			path:            "/api",
+			isPrefix:        true,
+		},
+		{
+			desc:            "OR condition - cannot use radix",
+			rule:            "Path(`/api`) || Path(`/health`)",
+			canUseRadixTree: false,
+		},
+		{
+			desc:            "NOT condition - cannot use radix",
+			rule:            "!Path(`/api`)",
+			canUseRadixTree: false,
+		},
+		{
+			desc:            "Regex - cannot use radix",
+			rule:            "PathRegexp(`^/api/v[0-9]+`)",
+			canUseRadixTree: false,
+		},
+		{
+			desc:            "Header matcher - cannot use radix",
+			rule:            "Header(`X-Custom`, `value`)",
+			canUseRadixTree: false,
+		},
+		{
+			desc:            "Query matcher - cannot use radix",
+			rule:            "Query(`key`, `value`)",
+			canUseRadixTree: false,
+		},
+		{
+			desc:            "Method matcher - cannot use radix",
+			rule:            "Method(`GET`)",
+			canUseRadixTree: false,
+		},
+		{
+			desc:            "ClientIP matcher - cannot use radix",
+			rule:            "ClientIP(`192.168.1.1`)",
+			canUseRadixTree: false,
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			result := classifyRule(test.rule)
+
+			assert.Equal(t, test.canUseRadixTree, result.canUseRadixTree, "canUseRadixTree mismatch")
+
+			if test.canUseRadixTree {
+				assert.Equal(t, test.host, result.host, "host mismatch")
+				assert.Equal(t, test.path, result.path, "path mismatch")
+				assert.Equal(t, test.isPrefix, result.isPrefix, "isPrefix mismatch")
+			}
+		})
+	}
+}
+
+func TestExtractMatcher(t *testing.T) {
+	testCases := []struct {
+		desc     string
+		rule     string
+		matcher  string
+		expected string
+	}{
+		{
+			desc:     "Extract Host with backticks",
+			rule:     "Host(`example.com`)",
+			matcher:  "Host",
+			expected: "example.com",
+		},
+		{
+			desc:     "Extract Host with quotes",
+			rule:     `Host("example.com")`,
+			matcher:  "Host",
+			expected: "example.com",
+		},
+		{
+			desc:     "Extract Path",
+			rule:     "Path(`/api/users`)",
+			matcher:  "Path",
+			expected: "/api/users",
+		},
+		{
+			desc:     "Extract PathPrefix",
+			rule:     "PathPrefix(`/api`)",
+			matcher:  "PathPrefix",
+			expected: "/api",
+		},
+		{
+			desc:     "No match",
+			rule:     "Host(`example.com`)",
+			matcher:  "Path",
+			expected: "",
+		},
+		{
+			desc:     "Case insensitive",
+			rule:     "host(`example.com`)",
+			matcher:  "Host",
+			expected: "example.com",
+		},
+	}
+
+	for _, test := range testCases {
+		t.Run(test.desc, func(t *testing.T) {
+			result := extractMatcher(test.rule, test.matcher)
+			assert.Equal(t, test.expected, result)
+		})
+	}
+}
+
+// Benchmarks comparing linear vs radix tree routing
+
+func BenchmarkMuxer_Linear_10Routes(b *testing.B) {
+	benchmarkMuxerLinear(b, 10)
+}
+
+func BenchmarkMuxer_RadixTree_10Routes(b *testing.B) {
+	benchmarkMuxerRadixTree(b, 10)
+}
+
+func BenchmarkMuxer_Linear_100Routes(b *testing.B) {
+	benchmarkMuxerLinear(b, 100)
+}
+
+func BenchmarkMuxer_RadixTree_100Routes(b *testing.B) {
+	benchmarkMuxerRadixTree(b, 100)
+}
+
+func BenchmarkMuxer_Linear_1000Routes(b *testing.B) {
+	benchmarkMuxerLinear(b, 1000)
+}
+
+func BenchmarkMuxer_RadixTree_1000Routes(b *testing.B) {
+	benchmarkMuxerRadixTree(b, 1000)
+}
+
+func benchmarkMuxerLinear(b *testing.B, numRoutes int) {
+	parser, err := NewSyntaxParser()
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	muxer := NewMuxer(parser)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+
+	// Add routes
+	for i := 0; i < numRoutes; i++ {
+		rule := "PathPrefix(`/api/v1/resource" + string(rune('a'+i%26)) + "/" + string(rune('0'+i%10)) + "`)"
+		err := muxer.AddRoute(rule, "", i, handler)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	// Create a request that matches a route in the middle
+	req := testhelpers.MustNewRequest(http.MethodGet, "https://example.com/api/v1/resourcem/5/data", nil)
+	req, _ = withRoutingPath(req)
+
+	reqHost := requestdecorator.New(nil)
+	w := httptest.NewRecorder()
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		reqHost.ServeHTTP(w, req, muxer.ServeHTTP)
+	}
+}
+
+func benchmarkMuxerRadixTree(b *testing.B, numRoutes int) {
+	parser, err := NewSyntaxParser()
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	muxer := NewMuxerWithRadixTree(parser)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+
+	// Add routes
+	for i := 0; i < numRoutes; i++ {
+		rule := "PathPrefix(`/api/v1/resource" + string(rune('a'+i%26)) + "/" + string(rune('0'+i%10)) + "`)"
+		err := muxer.AddRoute(rule, "", i, handler)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	// Create a request that matches a route in the middle
+	req := testhelpers.MustNewRequest(http.MethodGet, "https://example.com/api/v1/resourcem/5/data", nil)
+	req, _ = withRoutingPath(req)
+
+	reqHost := requestdecorator.New(nil)
+	w := httptest.NewRecorder()
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		reqHost.ServeHTTP(w, req, muxer.ServeHTTP)
+	}
+}
+
+func BenchmarkMuxer_Linear_WorstCase(b *testing.B) {
+	// Worst case: request matches last route
+	parser, err := NewSyntaxParser()
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	muxer := NewMuxer(parser)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+
+	// Add 1000 routes
+	for i := 0; i < 1000; i++ {
+		rule := "PathPrefix(`/api/v1/resource" + string(rune('a'+i%26)) + "/" + string(rune('0'+i%10)) + "`)"
+		err := muxer.AddRoute(rule, "", i, handler)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	// Request that won't match anything (worst case for linear)
+	req := testhelpers.MustNewRequest(http.MethodGet, "https://example.com/other/path", nil)
+	req, _ = withRoutingPath(req)
+
+	reqHost := requestdecorator.New(nil)
+	w := httptest.NewRecorder()
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		reqHost.ServeHTTP(w, req, muxer.ServeHTTP)
+	}
+}
+
+func BenchmarkMuxer_RadixTree_WorstCase(b *testing.B) {
+	// Worst case: request doesn't match anything
+	parser, err := NewSyntaxParser()
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	muxer := NewMuxerWithRadixTree(parser)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
+
+	// Add 1000 routes
+	for i := 0; i < 1000; i++ {
+		rule := "PathPrefix(`/api/v1/resource" + string(rune('a'+i%26)) + "/" + string(rune('0'+i%10)) + "`)"
+		err := muxer.AddRoute(rule, "", i, handler)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	// Request that won't match anything
+	req := testhelpers.MustNewRequest(http.MethodGet, "https://example.com/other/path", nil)
+	req, _ = withRoutingPath(req)
+
+	reqHost := requestdecorator.New(nil)
+	w := httptest.NewRecorder()
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		reqHost.ServeHTTP(w, req, muxer.ServeHTTP)
+	}
+}
