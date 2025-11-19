@@ -8,7 +8,31 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/traefik/traefik/v3/pkg/proxy/splice"
 )
+
+var (
+	// spliceEnabled indicates whether splice is enabled for TCP proxying.
+	spliceEnabled bool
+	// splicePool holds the pool of splice copiers for reuse.
+	splicePool *splice.Pool
+)
+
+// SetSpliceEnabled enables or disables splice for TCP proxying.
+func SetSpliceEnabled(enabled bool) {
+	spliceEnabled = enabled && splice.IsSupported()
+	if spliceEnabled && splicePool == nil {
+		splicePool = splice.NewPool(splice.NewMetrics())
+	}
+	if spliceEnabled {
+		log.Info().Msg("TCP proxy splice (zero-copy) enabled")
+	}
+}
+
+// IsSpliceEnabled returns whether splice is currently enabled.
+func IsSpliceEnabled() bool {
+	return spliceEnabled
+}
 
 // Proxy forwards a TCP request to a TCP service.
 type Proxy struct {
@@ -74,7 +98,16 @@ func (p *Proxy) dialBackend(clientConn net.Conn) (WriteCloser, error) {
 }
 
 func (p *Proxy) connCopy(dst, src WriteCloser, errCh chan error) {
-	_, err := io.Copy(dst, src)
+	var err error
+
+	// Use splice for zero-copy transfer when enabled and supported
+	if spliceEnabled && splicePool != nil && splice.CanUseSplice(src) && splice.CanUseSplice(dst) {
+		copier := splicePool.Get()
+		_, err = copier.Copy(dst, src)
+		splicePool.Put(copier)
+	} else {
+		_, err = io.Copy(dst, src)
+	}
 	errCh <- err
 
 	// Ends the connection with the dst connection peer.

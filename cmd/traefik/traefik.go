@@ -298,6 +298,11 @@ func setupServer(staticConfiguration *static.Configuration) (*server.Server, err
 	}
 
 	dialerManager := tcp.NewDialerManager(spiffeX509Source)
+
+	// Enable splice for TCP proxying if configured
+	if staticConfiguration.Experimental != nil && staticConfiguration.Experimental.Splice != nil {
+		tcp.SetSpliceEnabled(staticConfiguration.Experimental.Splice.Enabled)
+	}
 	acmeHTTPHandler := getHTTPChallengeHandler(acmeProviders, httpChallengeProvider)
 	managerFactory := service.NewManagerFactory(*staticConfiguration, routinesPool, observabilityMgr, transportManager, proxyBuilder, acmeHTTPHandler)
 
