@@ -20,6 +20,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffetls/tlsconfig"
 	"github.com/spiffe/go-spiffe/v2/svid/x509svid"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
+	"github.com/traefik/traefik/v3/pkg/server/service/h2pool"
 	traefiktls "github.com/traefik/traefik/v3/pkg/tls"
 	"github.com/traefik/traefik/v3/pkg/types"
 )
@@ -38,6 +39,7 @@ type TransportManager struct {
 	tlsConfigs    map[string]*tls.Config
 
 	spiffeX509Source SpiffeX509Source
+	poolMetrics      *h2pool.Metrics
 }
 
 // NewTransportManager creates a new TransportManager.
@@ -47,7 +49,15 @@ func NewTransportManager(spiffeX509Source SpiffeX509Source) *TransportManager {
 		configs:          make(map[string]*dynamic.ServersTransport),
 		tlsConfigs:       make(map[string]*tls.Config),
 		spiffeX509Source: spiffeX509Source,
+		poolMetrics:      h2pool.NoopMetrics(),
 	}
+}
+
+// SetPoolMetrics sets the metrics for HTTP/2 connection pools.
+func (t *TransportManager) SetPoolMetrics(metrics *h2pool.Metrics) {
+	t.rtLock.Lock()
+	defer t.rtLock.Unlock()
+	t.poolMetrics = metrics
 }
 
 // Update updates the transport configurations.
@@ -232,6 +242,20 @@ func (t *TransportManager) createRoundTripper(cfg *dynamic.ServersTransport, tls
 			OriginalRoundTripper: transport,
 			new: func() http.RoundTripper {
 				return transport.Clone()
+			},
+		}, nil
+	}
+
+	// Use pooled round tripper when HTTP/2 pooling is enabled
+	if cfg.HTTP2 != nil && cfg.HTTP2.Enabled {
+		rt, err := newPooledRoundTripper(transport, tlsConfig, cfg.ForwardingTimeouts, cfg.HTTP2, t.poolMetrics)
+		if err != nil {
+			return nil, err
+		}
+		return &kerberosRoundTripper{
+			OriginalRoundTripper: rt,
+			new: func() http.RoundTripper {
+				return rt.Clone()
 			},
 		}, nil
 	}

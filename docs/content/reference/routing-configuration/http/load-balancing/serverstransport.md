@@ -35,6 +35,11 @@ http:
           - "spiffe://example.org/id1"
           - "spiffe://example.org/id2"
         trustDomain: "example.org"
+      http2:
+        enabled: true
+        maxConcurrentStreams: 250
+        connectionPoolSize: 3
+        pingTimeout: "15s"
 ```
 
 ```toml tab="Structured (TOML)"
@@ -57,6 +62,12 @@ http:
   [http.serversTransports.mytransport.spiffe]
     ids = ["spiffe://example.org/id1", "spiffe://example.org/id2"]
     trustDomain = "example.org"
+
+  [http.serversTransports.mytransport.http2]
+    enabled = true
+    maxConcurrentStreams = 250
+    connectionPoolSize = 3
+    pingTimeout = "15s"
 ``` 
 
 Attach the serversTransport to a service:
@@ -111,3 +122,8 @@ labels:
 | <a id="opt-spiffe" href="#opt-spiffe" title="#opt-spiffe">`spiffe`</a> | Defines the SPIFFE configuration. An empty `spiffe` section enables SPIFFE (that allows any SPIFFE ID).                                  |         | No       |
 | <a id="opt-spiffe-ids" href="#opt-spiffe-ids" title="#opt-spiffe-ids">`spiffe.ids`</a> | Defines the allowed SPIFFE IDs.<br />This takes precedence over the SPIFFE TrustDomain.                                                  | []      | No       |
 | <a id="opt-spiffe-trustDomain" href="#opt-spiffe-trustDomain" title="#opt-spiffe-trustDomain">`spiffe.trustDomain`</a> | Defines the SPIFFE trust domain.                                                                                                         | ""      | No       |
+| <a id="opt-http2" href="#opt-http2" title="#opt-http2">`http2`</a> | Defines the HTTP/2 connection pooling configuration. An empty `http2` section with `enabled: true` enables HTTP/2 pooling with defaults. |         | No       |
+| <a id="opt-http2-enabled" href="#opt-http2-enabled" title="#opt-http2-enabled">`http2.enabled`</a> | Enables HTTP/2 connection pooling with multiplexing for improved performance.                                                             | false   | No       |
+| <a id="opt-http2-maxConcurrentStreams" href="#opt-http2-maxConcurrentStreams" title="#opt-http2-maxConcurrentStreams">`http2.maxConcurrentStreams`</a> | Maximum number of concurrent HTTP/2 streams per connection.                                                                               | 250     | No       |
+| <a id="opt-http2-connectionPoolSize" href="#opt-http2-connectionPoolSize" title="#opt-http2-connectionPoolSize">`http2.connectionPoolSize`</a> | Number of HTTP/2 connections to maintain per host.                                                                                        | 2       | No       |
+| <a id="opt-http2-pingTimeout" href="#opt-http2-pingTimeout" title="#opt-http2-pingTimeout">`http2.pingTimeout`</a> | Timeout for HTTP/2 ping frames.                                                                                                           | 15s     | No       |

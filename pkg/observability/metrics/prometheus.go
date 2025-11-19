@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/traefik/traefik/v3/pkg/config/dynamic"
 	otypes "github.com/traefik/traefik/v3/pkg/observability/types"
+	"github.com/traefik/traefik/v3/pkg/server/service/h2pool"
 )
 
 const (
@@ -55,6 +56,13 @@ const (
 	serviceServerUpName        = metricServicePrefix + "server_up"
 	serviceReqsBytesTotalName  = metricServicePrefix + "requests_bytes_total"
 	serviceRespsBytesTotalName = metricServicePrefix + "responses_bytes_total"
+
+	// HTTP/2 connection pool metrics.
+	metricH2PoolPrefix              = MetricNamePrefix + "h2pool_"
+	h2PoolConnectionsActiveName     = metricH2PoolPrefix + "connections_active"
+	h2PoolConnectionsCreatedName    = metricH2PoolPrefix + "connections_created_total"
+	h2PoolStreamsActiveName         = metricH2PoolPrefix + "streams_active"
+	h2PoolStreamsTotalName          = metricH2PoolPrefix + "streams_total"
 )
 
 // promState holds all metric state internally and acts as the only Collector we register for Prometheus.
@@ -102,6 +110,67 @@ func RegisterPrometheus(ctx context.Context, config *otypes.Prometheus) Registry
 	}
 
 	return standardRegistry
+}
+
+// RegisterH2PoolMetrics creates and registers HTTP/2 connection pool metrics with Prometheus.
+// It returns an h2pool.Metrics that can be used by the connection pool.
+func RegisterH2PoolMetrics() *h2pool.Metrics {
+	connectionsActive := newGaugeFrom(stdprometheus.GaugeOpts{
+		Name: h2PoolConnectionsActiveName,
+		Help: "Current number of active HTTP/2 connections in the pool",
+	}, []string{})
+
+	connectionsCreated := newCounterFrom(stdprometheus.CounterOpts{
+		Name: h2PoolConnectionsCreatedName,
+		Help: "Total number of HTTP/2 connections created",
+	}, []string{})
+
+	streamsActive := newGaugeFrom(stdprometheus.GaugeOpts{
+		Name: h2PoolStreamsActiveName,
+		Help: "Current number of active HTTP/2 streams",
+	}, []string{})
+
+	streamsTotal := newCounterFrom(stdprometheus.CounterOpts{
+		Name: h2PoolStreamsTotalName,
+		Help: "Total number of HTTP/2 streams created",
+	}, []string{})
+
+	// Add vectors to promState for proper lifecycle management
+	promState.vectors = append(promState.vectors,
+		connectionsActive.gv,
+		connectionsCreated.cv,
+		streamsActive.gv,
+		streamsTotal.cv,
+	)
+
+	return h2pool.NewMetrics(
+		&promGaugeAdapter{connectionsActive},
+		&promCounterAdapter{connectionsCreated},
+		&promGaugeAdapter{streamsActive},
+		&promCounterAdapter{streamsTotal},
+	)
+}
+
+// promGaugeAdapter adapts the Prometheus gauge to the h2pool.Gauge interface.
+type promGaugeAdapter struct {
+	*gauge
+}
+
+func (p *promGaugeAdapter) Add(delta float64) {
+	p.gauge.Add(delta)
+}
+
+func (p *promGaugeAdapter) Set(value float64) {
+	p.gauge.Set(value)
+}
+
+// promCounterAdapter adapts the Prometheus counter to the h2pool.Counter interface.
+type promCounterAdapter struct {
+	*counter
+}
+
+func (p *promCounterAdapter) Add(delta float64) {
+	p.counter.Add(delta)
 }
 
 func initStandardRegistry(config *otypes.Prometheus) Registry {

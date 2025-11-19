@@ -406,6 +406,28 @@ type ServersTransport struct {
 	DisableHTTP2        bool                    `description:"Disables HTTP/2 for connections with backend servers." json:"disableHTTP2,omitempty" toml:"disableHTTP2,omitempty" yaml:"disableHTTP2,omitempty" export:"true"`
 	PeerCertURI         string                  `description:"Defines the URI used to match against SAN URI during the peer certificate verification." json:"peerCertURI,omitempty" toml:"peerCertURI,omitempty" yaml:"peerCertURI,omitempty" export:"true"`
 	Spiffe              *Spiffe                 `description:"Defines the SPIFFE configuration." json:"spiffe,omitempty" toml:"spiffe,omitempty" yaml:"spiffe,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
+	HTTP2               *HTTP2Config            `description:"Defines HTTP/2 connection pooling configuration." json:"http2,omitempty" toml:"http2,omitempty" yaml:"http2,omitempty" label:"allowEmpty" file:"allowEmpty" export:"true"`
+}
+
+// +k8s:deepcopy-gen=true
+
+// HTTP2Config holds HTTP/2 connection pooling configuration.
+type HTTP2Config struct {
+	// Enabled enables HTTP/2 connection pooling with multiplexing.
+	Enabled bool `description:"Enables HTTP/2 connection pooling." json:"enabled,omitempty" toml:"enabled,omitempty" yaml:"enabled,omitempty" export:"true"`
+	// MaxConcurrentStreams is the maximum number of concurrent streams per connection.
+	MaxConcurrentStreams int `description:"Maximum concurrent streams per HTTP/2 connection." json:"maxConcurrentStreams,omitempty" toml:"maxConcurrentStreams,omitempty" yaml:"maxConcurrentStreams,omitempty" export:"true"`
+	// ConnectionPoolSize is the number of HTTP/2 connections per host.
+	ConnectionPoolSize int `description:"Number of HTTP/2 connections to maintain per host." json:"connectionPoolSize,omitempty" toml:"connectionPoolSize,omitempty" yaml:"connectionPoolSize,omitempty" export:"true"`
+	// PingTimeout is the timeout for HTTP/2 ping frames.
+	PingTimeout ptypes.Duration `description:"Timeout for HTTP/2 ping frames." json:"pingTimeout,omitempty" toml:"pingTimeout,omitempty" yaml:"pingTimeout,omitempty" export:"true"`
+}
+
+// SetDefaults sets default values for HTTP2Config.
+func (c *HTTP2Config) SetDefaults() {
+	c.MaxConcurrentStreams = 250
+	c.ConnectionPoolSize = 2
+	c.PingTimeout = ptypes.Duration(15 * time.Second)
 }
 
 // +k8s:deepcopy-gen=true
