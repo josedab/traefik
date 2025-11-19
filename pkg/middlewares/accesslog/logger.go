@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/containous/alice"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"github.com/sirupsen/logrus"
 	ptypes "github.com/traefik/paerser/types"
 	"github.com/traefik/traefik/v3/pkg/middlewares/capture"
 	"github.com/traefik/traefik/v3/pkg/middlewares/observability"
@@ -25,7 +25,7 @@ import (
 	otypes "github.com/traefik/traefik/v3/pkg/observability/types"
 	traefiktls "github.com/traefik/traefik/v3/pkg/tls"
 	"github.com/traefik/traefik/v3/pkg/types"
-	"go.opentelemetry.io/contrib/bridges/otellogrus"
+	otellog "go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -66,12 +66,14 @@ type handlerParams struct {
 // Handler will write each request and its response to the access log.
 type Handler struct {
 	config         *otypes.AccessLog
-	logger         *logrus.Logger
+	formatter      LogFormatter
 	file           io.WriteCloser
 	mu             sync.Mutex
 	httpCodeRanges types.HTTPCodeRanges
 	logHandlerChan chan handlerParams
 	wg             sync.WaitGroup
+	// otelLogger is used for OTLP logging
+	otelLogger *zerolog.Logger
 }
 
 // AliceConstructor returns an alice.Constructor that wraps the Handler (conditionally) in a middleware chain.
@@ -100,7 +102,7 @@ func NewHandler(ctx context.Context, config *otypes.AccessLog) (*Handler, error)
 	}
 	logHandlerChan := make(chan handlerParams, config.BufferingSize)
 
-	var formatter logrus.Formatter
+	var formatter LogFormatter
 
 	switch config.Format {
 	case CommonFormat:
@@ -108,17 +110,17 @@ func NewHandler(ctx context.Context, config *otypes.AccessLog) (*Handler, error)
 	case GenericCLFFormat:
 		formatter = new(GenericCLFLogFormatter)
 	case JSONFormat:
-		formatter = new(logrus.JSONFormatter)
+		formatter = new(JSONLogFormatter)
 	default:
 		log.Error().Msgf("Unsupported access log format: %q, defaulting to common format instead.", config.Format)
 		formatter = new(CommonLogFormatter)
 	}
 
-	logger := &logrus.Logger{
-		Out:       file,
-		Formatter: formatter,
-		Hooks:     make(logrus.LevelHooks),
-		Level:     logrus.InfoLevel,
+	logHandler := &Handler{
+		config:         config,
+		formatter:      formatter,
+		file:           file,
+		logHandlerChan: logHandlerChan,
 	}
 
 	if config.OTLP != nil {
@@ -127,8 +129,12 @@ func NewHandler(ctx context.Context, config *otypes.AccessLog) (*Handler, error)
 			return nil, fmt.Errorf("setting up OpenTelemetry logger provider: %w", err)
 		}
 
-		logger.Hooks.Add(otellogrus.NewHook("traefik", otellogrus.WithLoggerProvider(otelLoggerProvider)))
-		logger.Out = io.Discard
+		// Create a zerolog logger with OTLP hook for access logs
+		otelLogger := zerolog.New(io.Discard).With().Timestamp().Logger()
+		otelLogger = otelLogger.Hook(&accessLogOTelHook{
+			logger: otelLoggerProvider.Logger("traefik-access"),
+		})
+		logHandler.otelLogger = &otelLogger
 	}
 
 	// Transform header names to a canonical form, to be used as is without further transformations,
@@ -153,13 +159,6 @@ func NewHandler(ctx context.Context, config *otypes.AccessLog) (*Handler, error)
 
 			config.Fields.Headers.Names = fields
 		}
-	}
-
-	logHandler := &Handler{
-		config:         config,
-		logger:         logger,
-		file:           file,
-		logHandlerChan: logHandlerChan,
 	}
 
 	if config.Filters != nil {
@@ -331,7 +330,6 @@ func (h *Handler) Rotate() error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.logger.Out = h.file
 	return nil
 }
 
@@ -388,7 +386,7 @@ func (h *Handler) logTheRoundTrip(ctx context.Context, logDataTable *LogData) {
 		core[Overhead] = totalDuration - origin.(time.Duration)
 	}
 
-	fields := logrus.Fields{}
+	fields := make(map[string]interface{})
 
 	for k, v := range logDataTable.Core {
 		if h.config.Fields.Keep(strings.ToLower(k)) {
@@ -403,24 +401,30 @@ func (h *Handler) logTheRoundTrip(ctx context.Context, logDataTable *LogData) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	entry := h.logger.WithContext(ctx).WithFields(fields)
-
-	var message string
-	if h.config.OTLP != nil {
-		// If the logger is configured to use OpenTelemetry,
-		// we compute the log body with the formatter.
-		mBytes, err := h.logger.Formatter.Format(entry)
-		if err != nil {
-			message = fmt.Sprintf("Failed to format access log entry: %v", err)
-		} else {
-			message = string(mBytes)
-		}
+	// Format the log entry
+	formatted, err := h.formatter.Format(fields)
+	if err != nil {
+		log.Ctx(ctx).Error().Err(err).Msg("Failed to format access log entry")
+		return
 	}
 
-	entry.Println(message)
+	// Write to OTLP if configured
+	if h.otelLogger != nil {
+		// Log using zerolog with all the fields for OTLP
+		event := h.otelLogger.Info()
+		for k, v := range fields {
+			event = event.Interface(k, v)
+		}
+		event.Msg(string(formatted))
+	} else {
+		// Write to file
+		if _, err := h.file.Write(formatted); err != nil {
+			log.Ctx(ctx).Error().Err(err).Msg("Failed to write access log")
+		}
+	}
 }
 
-func (h *Handler) redactHeaders(headers http.Header, fields logrus.Fields, prefix string) {
+func (h *Handler) redactHeaders(headers http.Header, fields map[string]interface{}, prefix string) {
 	for k := range headers {
 		v := h.config.Fields.KeepHeader(k)
 		switch v {
@@ -462,4 +466,23 @@ var requestCounter uint64 // Request ID
 
 func nextRequestCount() uint64 {
 	return atomic.AddUint64(&requestCounter, 1)
+}
+
+// accessLogOTelHook is a zerolog hook that forwards access logs to OpenTelemetry.
+type accessLogOTelHook struct {
+	logger otellog.Logger
+}
+
+// Run forwards the log message to OpenTelemetry.
+func (h *accessLogOTelHook) Run(e *zerolog.Event, level zerolog.Level, message string) {
+	if level == zerolog.Disabled {
+		return
+	}
+
+	var record otellog.Record
+	record.SetTimestamp(time.Now().UTC())
+	record.SetSeverity(otellog.SeverityInfo)
+	record.SetBody(otellog.StringValue(message))
+
+	h.logger.Emit(e.GetCtx(), record)
 }

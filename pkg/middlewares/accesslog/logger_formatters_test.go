@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -91,9 +90,7 @@ func TestCommonLogFormatter_Format(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			entry := &logrus.Entry{Data: test.data}
-
-			raw, err := clf.Format(entry)
+			raw, err := clf.Format(test.data)
 			assert.NoError(t, err)
 
 			assert.Equal(t, test.expectedLog, string(raw))
@@ -182,9 +179,7 @@ func TestGenericCLFLogFormatter_Format(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			entry := &logrus.Entry{Data: test.data}
-
-			raw, err := clf.Format(entry)
+			raw, err := clf.Format(test.data)
 			assert.NoError(t, err)
 
 			assert.Equal(t, test.expectedLog, string(raw))
@@ -195,7 +190,7 @@ func TestGenericCLFLogFormatter_Format(t *testing.T) {
 func Test_toLog(t *testing.T) {
 	testCases := []struct {
 		desc         string
-		fields       logrus.Fields
+		fields       map[string]interface{}
 		fieldName    string
 		defaultValue string
 		quoted       bool
@@ -203,7 +198,7 @@ func Test_toLog(t *testing.T) {
 	}{
 		{
 			desc: "Should return int 1",
-			fields: logrus.Fields{
+			fields: map[string]interface{}{
 				"Powpow": 1,
 			},
 			fieldName:    "Powpow",
@@ -213,7 +208,7 @@ func Test_toLog(t *testing.T) {
 		},
 		{
 			desc: "Should return string foo",
-			fields: logrus.Fields{
+			fields: map[string]interface{}{
 				"Powpow": "foo",
 			},
 			fieldName:    "Powpow",
@@ -223,7 +218,7 @@ func Test_toLog(t *testing.T) {
 		},
 		{
 			desc: "Should return defaultValue if fieldName does not exist",
-			fields: logrus.Fields{
+			fields: map[string]interface{}{
 				"Powpow": "foo",
 			},
 			fieldName:    "",

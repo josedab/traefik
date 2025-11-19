@@ -19,7 +19,6 @@ import (
 	"github.com/go-acme/lego/v4/challenge"
 	gokitmetrics "github.com/go-kit/kit/metrics"
 	"github.com/rs/zerolog/log"
-	"github.com/sirupsen/logrus"
 	"github.com/spiffe/go-spiffe/v2/workloadapi"
 	"github.com/traefik/paerser/cli"
 	"github.com/traefik/traefik/v3/cmd"
@@ -83,10 +82,10 @@ Complete documentation is available at https://traefik.io`,
 	err = cli.Execute(cmdTraefik)
 	if err != nil {
 		log.Error().Err(err).Msg("Command error")
-		logrus.Exit(1)
+		os.Exit(1)
 	}
 
-	logrus.Exit(0)
+	os.Exit(0)
 }
 
 func runCmd(staticConfiguration *static.Configuration) error {
