@@ -56,9 +56,74 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           check-latest: true
 
-      - name: Tests
+      - name: Tests with coverage
         run: |
-          go test -v -parallel 8 ${{ matrix.package.group }}
+          go test -v -parallel 8 -cover -coverprofile=coverage-${{ strategy.job-index }}.out -covermode=atomic ${{ matrix.package.group }}
+
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ strategy.job-index }}
+          path: coverage-${{ strategy.job-index }}.out
+          retention-days: 1
+
+  coverage:
+    name: Coverage Report
+    runs-on: ubuntu-latest
+    needs: test-unit
+    if: always() && needs.test-unit.result == 'success'
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go ${{ env.GO_VERSION }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+
+      - name: Download all coverage artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+
+      - name: Merge coverage files
+        run: |
+          # Merge all coverage files into one
+          echo "mode: atomic" > coverage.out
+          for f in coverage-*.out; do
+            if [ -f "$f" ]; then
+              tail -n +2 "$f" >> coverage.out
+            fi
+          done
+
+      - name: Generate coverage report
+        run: |
+          go tool cover -func=coverage.out -o=coverage.txt
+          echo "=== Coverage Report ==="
+          cat coverage.txt
+          echo ""
+
+      - name: Check coverage threshold
+        run: |
+          COVERAGE=$(go tool cover -func=coverage.out | grep total | awk '{print $3}' | sed 's/%//')
+          echo "Total coverage: ${COVERAGE}%"
+          if (( $(echo "$COVERAGE < 70" | bc -l) )); then
+            echo "::error::Coverage ${COVERAGE}% is below threshold 70%"
+            exit 1
+          fi
+          echo "✅ Coverage meets threshold (70%)"
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: coverage.out
+          fail_ci_if_error: false
+          verbose: true
 
   test-ui-unit:
     runs-on: ubuntu-latest
