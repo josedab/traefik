@@ -1,0 +1,81 @@
+%% Traefik Provider Pattern
+%% Commit: 2ad42cd0ec2ebcc159f20544e45768d2e017b33b
+
+graph TB
+    subgraph "Provider Interface"
+        PI[Provider Interface<br/>Provide, Init]
+    end
+
+    subgraph "Container Orchestration"
+        Docker[Docker Provider<br/>Labels]
+        Swarm[Swarm Provider<br/>Services]
+        K8s[Kubernetes Provider<br/>CRD/Ingress/Gateway API]
+        ECS[ECS Provider<br/>Tasks]
+        Nomad[Nomad Provider<br/>Jobs]
+    end
+
+    subgraph "Service Discovery"
+        Consul[Consul Catalog<br/>Services]
+        Etcd[etcd<br/>Key-Value]
+        ZK[ZooKeeper<br/>Key-Value]
+        Redis[Redis<br/>Key-Value]
+    end
+
+    subgraph "Static Sources"
+        File[File Provider<br/>TOML/YAML]
+        HTTP[HTTP Provider<br/>External API]
+        REST[REST Provider<br/>Push API]
+    end
+
+    subgraph "Aggregation Layer"
+        Agg[Provider Aggregator]
+        Merge[Config Merger]
+        Qualify[Name Qualifier<br/>@provider]
+    end
+
+    subgraph "Output"
+        Config[Dynamic Configuration]
+        Routers[Routers]
+        Services[Services]
+        Middlewares[Middlewares]
+        TLS[TLS Certs]
+    end
+
+    PI --> Docker
+    PI --> Swarm
+    PI --> K8s
+    PI --> ECS
+    PI --> Nomad
+    PI --> Consul
+    PI --> Etcd
+    PI --> ZK
+    PI --> Redis
+    PI --> File
+    PI --> HTTP
+    PI --> REST
+
+    Docker --> Agg
+    Swarm --> Agg
+    K8s --> Agg
+    ECS --> Agg
+    Nomad --> Agg
+    Consul --> Agg
+    Etcd --> Agg
+    ZK --> Agg
+    Redis --> Agg
+    File --> Agg
+    HTTP --> Agg
+    REST --> Agg
+
+    Agg --> Merge
+    Merge --> Qualify
+    Qualify --> Config
+
+    Config --> Routers
+    Config --> Services
+    Config --> Middlewares
+    Config --> TLS
+
+    style PI fill:#e3f2fd
+    style Agg fill:#fff3e0
+    style Config fill:#e8f5e9

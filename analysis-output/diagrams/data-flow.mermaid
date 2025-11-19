@@ -1,0 +1,59 @@
+%% Traefik Data Flow
+%% Commit: 2ad42cd0ec2ebcc159f20544e45768d2e017b33b
+
+sequenceDiagram
+    participant C as Client
+    participant EP as Entry Point
+    participant TLS as TLS Manager
+    participant R as Router
+    participant MW as Middleware Chain
+    participant LB as Load Balancer
+    participant RP as Reverse Proxy
+    participant B as Backend
+
+    Note over C,B: Request Flow
+
+    C->>EP: TCP Connection
+    EP->>TLS: TLS Handshake (if HTTPS)
+    TLS-->>EP: TLS Session
+    EP->>R: HTTP Request
+
+    R->>R: Match Rule
+    Note right of R: Host(`api.example.com`)<br/>PathPrefix(`/v1`)
+
+    R->>MW: Matched Handler
+
+    Note over MW: Middleware Chain
+    MW->>MW: Recovery
+    MW->>MW: Access Log
+    MW->>MW: Rate Limit
+    MW->>MW: Auth
+    MW->>MW: Headers
+    MW->>MW: Compress
+
+    MW->>LB: Forward Request
+    LB->>LB: Select Server (WRR)
+    LB->>RP: Target URL
+
+    RP->>B: Proxy Request
+    B-->>RP: Response
+
+    RP-->>LB: Response
+    LB-->>MW: Response
+    MW-->>R: Transformed Response
+    R-->>EP: Response
+    EP-->>C: HTTP Response
+
+    Note over C,B: Configuration Flow
+
+    participant P as Provider
+    participant A as Aggregator
+    participant CW as Config Watcher
+
+    P->>A: Dynamic Config
+    Note right of P: Docker/K8s/File/Consul
+    A->>A: Merge Configs
+    A->>CW: Merged Config
+    CW->>R: Rebuild Routes
+    CW->>LB: Update Services
+    CW->>TLS: Update Certs

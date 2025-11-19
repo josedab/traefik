@@ -1,0 +1,95 @@
+%% Traefik Architecture Overview
+%% Commit: 2ad42cd0ec2ebcc159f20544e45768d2e017b33b
+
+graph TB
+    subgraph "External"
+        Client[Client]
+        Backend1[Backend 1]
+        Backend2[Backend 2]
+        Backend3[Backend 3]
+    end
+
+    subgraph "Traefik"
+        subgraph "Entry Points"
+            EP80[":80 HTTP"]
+            EP443[":443 HTTPS"]
+        end
+
+        subgraph "Routing Layer"
+            Router[Router<br/>Rule Matching]
+            Mux[HTTP Muxer]
+        end
+
+        subgraph "Middleware Chain"
+            MW1[Recovery]
+            MW2[Access Log]
+            MW3[Auth]
+            MW4[Rate Limit]
+            MW5[Headers]
+            MW6[Compress]
+        end
+
+        subgraph "Service Layer"
+            LB[Load Balancer]
+            HC[Health Check]
+        end
+
+        subgraph "Proxy"
+            RP[Reverse Proxy]
+        end
+
+        subgraph "Configuration"
+            Agg[Aggregator]
+            CW[Config Watcher]
+        end
+
+        subgraph "Providers"
+            Docker[Docker]
+            K8s[Kubernetes]
+            File[File]
+            Consul[Consul]
+        end
+
+        subgraph "Observability"
+            Metrics[Prometheus<br/>Metrics]
+            Tracing[OpenTelemetry<br/>Tracing]
+            Logs[Zerolog<br/>Logging]
+        end
+    end
+
+    Client --> EP80
+    Client --> EP443
+    EP80 --> Router
+    EP443 --> Router
+    Router --> Mux
+    Mux --> MW1
+    MW1 --> MW2
+    MW2 --> MW3
+    MW3 --> MW4
+    MW4 --> MW5
+    MW5 --> MW6
+    MW6 --> LB
+    LB --> HC
+    HC --> RP
+    RP --> Backend1
+    RP --> Backend2
+    RP --> Backend3
+
+    Docker --> Agg
+    K8s --> Agg
+    File --> Agg
+    Consul --> Agg
+    Agg --> CW
+    CW --> Router
+
+    Router -.-> Metrics
+    LB -.-> Metrics
+    Router -.-> Tracing
+    Router -.-> Logs
+
+    style Client fill:#e1f5fe
+    style Backend1 fill:#e8f5e9
+    style Backend2 fill:#e8f5e9
+    style Backend3 fill:#e8f5e9
+    style Router fill:#fff3e0
+    style LB fill:#fce4ec

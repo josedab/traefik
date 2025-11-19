@@ -1,0 +1,85 @@
+%% Traefik Middleware Chain (Chain of Responsibility Pattern)
+%% Commit: 2ad42cd0ec2ebcc159f20544e45768d2e017b33b
+
+graph LR
+    subgraph "Request Flow"
+        direction LR
+        Req[Request]
+        R1[Recovery]
+        R2[Access Log]
+        R3[IP Allow List]
+        R4[Rate Limit]
+        R5[Auth]
+        R6[Headers]
+        R7[Compress]
+        Svc[Service]
+    end
+
+    Req --> R1
+    R1 --> R2
+    R2 --> R3
+    R3 --> R4
+    R4 --> R5
+    R5 --> R6
+    R6 --> R7
+    R7 --> Svc
+
+    subgraph "Response Flow"
+        direction RL
+        Resp[Response]
+    end
+
+    Svc --> Resp
+    R7 -.-> Resp
+    R6 -.-> Resp
+    R5 -.-> Resp
+    R4 -.-> Resp
+    R3 -.-> Resp
+    R2 -.-> Resp
+    R1 -.-> Resp
+
+    style Req fill:#e3f2fd
+    style Resp fill:#e8f5e9
+    style Svc fill:#fff3e0
+
+%% Middleware Categories
+
+graph TB
+    subgraph "Available Middlewares (34+)"
+        subgraph "Authentication"
+            BasicAuth[BasicAuth]
+            DigestAuth[DigestAuth]
+            ForwardAuth[ForwardAuth]
+        end
+
+        subgraph "Traffic Control"
+            RateLimit[RateLimit]
+            CircuitBreaker[CircuitBreaker]
+            Retry[Retry]
+            InFlightReq[InFlightReq]
+        end
+
+        subgraph "Request Transform"
+            Headers[Headers]
+            AddPrefix[AddPrefix]
+            StripPrefix[StripPrefix]
+            ReplacePath[ReplacePath]
+            Redirect[Redirect]
+        end
+
+        subgraph "Security"
+            IPAllowList[IPAllowList]
+            PassTLSCert[PassTLSClientCert]
+        end
+
+        subgraph "Content"
+            Compress[Compress]
+            ContentType[ContentType]
+            Buffering[Buffering]
+        end
+
+        subgraph "Observability"
+            AccessLog[AccessLog]
+            Tracing[Tracing]
+        end
+    end
